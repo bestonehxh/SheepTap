@@ -100,6 +100,41 @@ struct SheepTapTests {
         #expect(rangeAndApp == ["utun6": "Tailscale"])
     }
 
+    @Test func namesSheepLinkFromTheTunnelItHolds() {
+        let apps: Set<String> = ["com.sheepterm.sheeplink", "io.tailscale.ipn.macsys"]
+        // Any address: SheepLink's depends on the paired gateway.
+        for ip in ["100.123.70.2", "100.123.70.6", "10.9.8.7"] {
+            let providers = VPNProvider.identify([
+                .init(name: "utun8", ipAddress: ip, dns: []),
+                .init(name: "utun9", ipAddress: "100.90.0.2", dns: [])
+            ], runningBundleIDs: apps, sheepLinkTunnels: ["utun8"])
+            #expect(providers == ["utun8": "SheepLink", "utun9": "Tailscale"])
+        }
+    }
+
+    @Test func idleSheepLinkDoesNotClaimOrBlockOtherTunnels() {
+        let tunnel = VPNProvider.Tunnel(name: "utun3", ipAddress: "10.1.2.3", dns: [])
+        #expect(VPNProvider.identify([tunnel], runningBundleIDs: ["com.sheepterm.sheeplink"]).isEmpty)
+        #expect(VPNProvider.identify(
+            [tunnel], runningBundleIDs: ["com.sheepterm.sheeplink", "com.fortinet.FortiClient"])
+                == ["utun3": "FortiGate"])
+    }
+
+    @Test func unreadableSheepLinkLeavesTunnelUnnamed() {
+        let apps: Set<String> = ["com.sheepterm.sheeplink", "io.tailscale.ipn.macsys"]
+        let tunnel = VPNProvider.Tunnel(name: "utun8", ipAddress: "100.123.70.2", dns: [])
+        #expect(VPNProvider.identify([tunnel], runningBundleIDs: apps, sheepLinkTunnels: nil).isEmpty)
+        // Without SheepLink running there is nothing to confuse it with.
+        #expect(VPNProvider.identify([tunnel], runningBundleIDs: ["io.tailscale.ipn.macsys"],
+                                     sheepLinkTunnels: nil) == ["utun8": "Tailscale"])
+    }
+
+    @Test func mapsControlUnitToTunnelName() {
+        #expect(SheepLinkTunnels.tunnelName(control: "com.apple.net.utun_control", unit: 9) == "utun8")
+        #expect(SheepLinkTunnels.tunnelName(control: "com.apple.net.utun_control", unit: 0) == nil)
+        #expect(SheepLinkTunnels.tunnelName(control: "com.apple.netsrc", unit: 36) == nil)
+    }
+
     @Test func attributesLoneTunnelToLoneRunningClient() {
         let tunnel = VPNProvider.Tunnel(name: "utun7", ipAddress: "10.1.1.1", dns: [])
         #expect(VPNProvider.identify([tunnel], runningBundleIDs: ["com.fortinet.FortiClient"])

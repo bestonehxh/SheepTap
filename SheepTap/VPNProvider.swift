@@ -7,6 +7,8 @@ import Foundation
 /// to the app that created them. So the name is inferred, strongest evidence
 /// first:
 ///
+/// 0. The tunnel's control socket, for SheepLink, which has no network
+///    service: see `SheepLinkTunnels`.
 /// 1. The network service the tunnel belongs to. A Network Extension VPN's
 ///    service carries the client's bundle ID (`io.tailscale.ipn.macsys`,
 ///    `com.fortinet.forticlient.macos.vpn`), which names the vendor outright.
@@ -43,6 +45,8 @@ nonisolated enum VPNProvider {
     }
 
     static let vendors: [Vendor] = [
+        Vendor(name: "SheepLink", bundleIDs: ["com.sheepterm.sheeplink"], keywords: ["sheeplink"],
+               apps: ["com.sheepterm.sheeplink"]),
         Vendor(name: "FortiGate", bundleIDs: ["com.fortinet."], keywords: ["forti"],
                apps: ["com.fortinet.FortiClient"]),
         Vendor(name: "Check Point", bundleIDs: ["com.checkpoint."], keywords: ["check point", "checkpoint"]),
@@ -71,21 +75,31 @@ nonisolated enum VPNProvider {
 
     /// Provider name per tunnel BSD name. Tunnels that cannot be told apart
     /// are left out.
-    static func identify(_ tunnels: [Tunnel], runningBundleIDs: Set<String>) -> [String: String] {
+    ///
+    /// `sheepLinkTunnels` are the tunnels SheepLink is known to hold, or nil
+    /// if that could not be read. In that case, while SheepLink runs, any
+    /// unexplained tunnel may be its own, so the weaker guesses are skipped.
+    static func identify(_ tunnels: [Tunnel], runningBundleIDs: Set<String>,
+                         sheepLinkTunnels: Set<String>? = []) -> [String: String] {
         let running = vendors.filter { vendor in
             runningBundleIDs.contains { self.vendor(bundleID: $0)?.name == vendor.name }
         }
+
+        let mayBeSheepLink = sheepLinkTunnels == nil && running.contains { $0.name == "SheepLink" }
 
         var result: [String: String] = [:]
         var unexplained: [Tunnel] = []
 
         for tunnel in tunnels {
-            if let bundleID = tunnel.serviceBundleID, let known = vendor(bundleID: bundleID) {
+            if sheepLinkTunnels?.contains(tunnel.name) == true {
+                result[tunnel.name] = "SheepLink"
+            } else if let bundleID = tunnel.serviceBundleID, let known = vendor(bundleID: bundleID) {
                 result[tunnel.name] = known.name
             } else if let service = tunnel.serviceName?.trimmingCharacters(in: .whitespaces),
                       !service.isEmpty, service.lowercased() != "vpn" {
                 result[tunnel.name] = vendor(named: service)?.name ?? service
-            } else if let known = signature(of: tunnel, running: running) {
+            } else if let known = signature(of: tunnel, running: running,
+                                              mayBeSheepLink: mayBeSheepLink) {
                 result[tunnel.name] = known.name
             } else {
                 unexplained.append(tunnel)
@@ -95,15 +109,19 @@ nonisolated enum VPNProvider {
         // A client whose tunnel is already accounted for cannot also own the
         // leftover one.
         let claimed = Set(result.values)
-        let candidates = running.filter { !claimed.contains($0.name) }
-        if unexplained.count == 1, candidates.count == 1 {
+        // SheepLink's tunnels are known outright, so it never owns a leftover.
+        let candidates = running.filter { !claimed.contains($0.name) && $0.name != "SheepLink" }
+        if !mayBeSheepLink, unexplained.count == 1, candidates.count == 1 {
             result[unexplained[0].name] = candidates[0].name
         }
         return result
     }
 
     static func vendor(bundleID: String) -> Vendor? {
-        vendors.first { vendor in vendor.bundleIDs.contains(where: bundleID.hasPrefix) }
+        vendors.first { vendor in
+            if vendor.name == "SheepLink" { return vendor.apps.contains(bundleID) }
+            return vendor.bundleIDs.contains(where: bundleID.hasPrefix)
+        }
     }
 
     static func vendor(named serviceName: String) -> Vendor? {
@@ -111,13 +129,14 @@ nonisolated enum VPNProvider {
         return vendors.first { vendor in vendor.keywords.contains { lowered.contains($0) } }
     }
 
-    private static func signature(of tunnel: Tunnel, running: [Vendor]) -> Vendor? {
+    private static func signature(of tunnel: Tunnel, running: [Vendor],
+                                  mayBeSheepLink: Bool) -> Vendor? {
         if tunnel.name.hasPrefix("gpd") { return vendor(called: "GlobalProtect") }
         // MagicDNS answers on this address and nowhere else.
         if tunnel.dns.contains("100.100.100.100") { return vendor(called: "Tailscale") }
         // Tailscale hands out addresses from the CGNAT range, but so do others
-        // (Zscaler among them), so the range alone needs the app running too.
-        if isCGNAT(tunnel.ipAddress), running.contains(where: { $0.name == "Tailscale" }) {
+        // (Zscaler and SheepLink among them), so the range alone needs the app running too.
+        if !mayBeSheepLink, isCGNAT(tunnel.ipAddress), running.contains(where: { $0.name == "Tailscale" }) {
             return vendor(called: "Tailscale")
         }
         return nil

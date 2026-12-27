@@ -611,7 +611,8 @@ final class NetworkMonitor {
                                serviceName: serviceName(for: $0.name),
                                serviceBundleID: bundleID(for: $0.name))
         }
-        let providers = VPNProvider.identify(tunnels, runningBundleIDs: runningBundleIDs)
+        let providers = VPNProvider.identify(tunnels, runningBundleIDs: runningBundleIDs,
+                                              sheepLinkTunnels: SheepLinkTunnels.current())
         for i in interfaces.indices where interfaces[i].type == .vpn {
             interfaces[i].vpnProvider = providers[interfaces[i].name]
             interfaces[i].vpnBundleID = bundleID(for: interfaces[i].name)

@@ -375,7 +375,10 @@ private struct CopyableText: View {
                     .transition(.opacity)
             }
         }
-        .onDisappear { resetTask?.cancel() }
+        .onDisappear {
+            resetTask?.cancel()
+            copied = false
+        }
     }
 
     private func copy() {
